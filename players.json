@@ -1,0 +1,21 @@
+[
+    {
+        "id": 2,
+        "name": "Test",
+        "number": "10",
+        "team": "A",
+        "fgm": 6,
+        "fga": 10,
+        "tpm": 6,
+        "tpa": 10,
+        "ftm": 2,
+        "fta": 14,
+        "orb": 25,
+        "drb": 0,
+        "ast": 0,
+        "stl": 0,
+        "blk": 0,
+        "tov": 5,
+        "pf": 0
+    }
+]

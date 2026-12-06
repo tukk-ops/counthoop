@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>籃球數據統計系統</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .stat-btn { width: 40px; }
+        .player-card { border-bottom: 1px solid #ddd; padding: 10px 0; }
+        .team-header { background: #f8f9fa; padding: 10px; border-radius: 5px; }
+    </style>
+</head>
+<body class="container py-4">
+    <section id="local-file-help" hidden>
+        <h1>籃球數據統計</h1>
+        <p>請從 BASKET 伺服器開啟統計頁面，才能新增球員和儲存數據。</p>
+        <a class="btn btn-primary" href="http://127.0.0.1:5000/">開啟 BASKET</a>
+        <p class="mt-3">如果連線失敗，請在專案根目錄執行 <code>python -m flask --app BASKET.app run</code>。</p>
+    </section>
+    {% raw %}
+    <div id="app">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1>籃球數據統計</h1>
+            <a href="/export" class="btn btn-success">匯出 CSV 報表</a>
+        </div>
+
+        <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
+        <section v-if="settingUp" class="mb-4 p-3 border rounded" aria-labelledby="setup-title">
+            <h2 id="setup-title" class="h5">輸入球員名單</h2>
+            <form class="row g-2 align-items-end" @submit.prevent="addPlayer">
+                <div class="col-md-2">
+                    <label for="number" class="form-label">號碼</label>
+                    <input id="number" v-model.trim="newP.number" class="form-control" inputmode="numeric" pattern="[0-9]+" required>
+                </div>
+                <div class="col-md-3">
+                    <label for="name" class="form-label">姓名</label>
+                    <input id="name" v-model.trim="newP.name" class="form-control" required>
+                </div>
+                <div class="col-md-2">
+                    <label for="team" class="form-label">隊伍</label>
+                    <select id="team" v-model="newP.team" class="form-select">
+                        <option value="A">A 隊</option>
+                        <option value="B">B 隊</option>
+                    </select>
+                </div>
+                <div class="col-auto"><button class="btn btn-outline-primary" :disabled="busy">新增球員</button></div>
+                <div class="col-auto">
+                    <button type="button" class="btn btn-primary" :disabled="busy || !players.length" @click="settingUp = false">開始記錄</button>
+                </div>
+            </form>
+        </section>
+
+        <section v-else-if="loaded" class="mb-4 p-3 border rounded" aria-labelledby="stats-title">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h2 id="stats-title" class="h5 mb-0">記錄球員數據</h2>
+                <button class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="settingUp = true">新增球員</button>
+            </div>
+            <div class="row g-2 align-items-end">
+                <div class="col-sm-5">
+                    <label for="stat-player" class="form-label">球員</label>
+                    <select id="stat-player" v-model="selectedPlayer" class="form-select">
+                        <option v-for="p in players" :key="p.id" :value="p.id">{{ p.team }} 隊 · #{{ p.number }} {{ p.name }}</option>
+                    </select>
+                </div>
+                <div class="col-sm-4">
+                    <label for="stat-field" class="form-label">數據類別</label>
+                    <select id="stat-field" v-model="selectedField" class="form-select">
+                        <option v-for="stat in stats" :key="stat.field" :value="stat.field">{{ stat.name }}</option>
+                    </select>
+                </div>
+                <div class="col-auto d-flex gap-2">
+                    <button class="btn btn-outline-danger" :disabled="busy || selectedPlayer === null" @click="updateStat(selectedPlayer, selectedField, -1)">−1</button>
+                    <button class="btn btn-outline-primary" :disabled="busy || selectedPlayer === null" @click="updateStat(selectedPlayer, selectedField, 1)">+1</button>
+                </div>
+            </div>
+        </section>
+
+        <div class="row">
+            <!-- A/B 隊 列表 -->
+            <div v-for="t in ['A', 'B']" :key="t" class="col-md-6">
+                <h3 class="team-header d-flex justify-content-between">
+                    <span>{{ t }} 隊</span>
+                    <span class="text-danger">總得分: {{ players.filter(p => p.team === t).reduce((sum, p) => sum + Math.max(0, p.fgm - p.tpm) * 2 + p.tpm * 3 + p.ftm, 0) }}</span>
+                </h3>
+                <div v-for="p in players.filter(i => i.team === t)" :key="p.id" class="player-card">
+                    <div class="fw-bold d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="fs-5">#{{ p.number }} {{ p.name }}</span>
+                            <span class="text-primary ms-2">(個人總得分: {{ Math.max(0, p.fgm - p.tpm) * 2 + p.tpm * 3 + p.ftm }})</span>
+                        </div>
+                        <button class="btn btn-sm btn-outline-danger" :disabled="busy" @click="deletePlayer(p.id)" title="刪除球員">
+                            🗑️ 刪除
+                        </button>
+                    </div>
+                    
+                    <div v-if="!settingUp" class="d-flex flex-wrap gap-2 mt-2">
+                        <stat-tool v-for="stat in stats" :key="stat.field" :name="stat.name" :field="stat.field"
+                            :p="p" :display-value="statValue(p, stat.field)" :disabled="busy" @change="updateStat"></stat-tool>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        if (location.protocol === 'file:') {
+            document.getElementById('app').hidden = true;
+            document.getElementById('local-file-help').hidden = false;
+        } else {
+        const { createApp } = Vue;
+
+        const StatTool = {
+            props: ['name', 'field', 'p', 'displayValue', 'disabled'],
+            template: `
+                <div class="border p-1 text-center" style="min-width: 80px;">
+                    <small>{{ name }}</small><br>
+                    <button class="btn btn-sm btn-outline-danger py-0 px-1" :disabled="disabled" :aria-label="name + '減 1'" @click="$emit('change', p.id, field, -1)">-</button>
+                    <span class="mx-1 fw-bold">{{ displayValue }}</span>
+                    <button class="btn btn-sm btn-outline-primary py-0 px-1" :disabled="disabled" :aria-label="name + '加 1'" @click="$emit('change', p.id, field, 1)">+</button>
+                </div>
+            `
+        };
+
+        createApp({
+            components: { 'stat-tool': StatTool },
+            data() {
+                return {
+                    players: [],
+                    loaded: false,
+                    settingUp: false,
+                    busy: false,
+                    error: '',
+                    selectedPlayer: null,
+                    selectedField: 'twopm',
+                    stats: [
+                        { field: 'twopm', name: '2分進' }, { field: 'twopa', name: '2分投' },
+                        { field: 'tpm', name: '三分' }, { field: 'tpa', name: '三投' },
+                        { field: 'ftm', name: '罰進' }, { field: 'fta', name: '罰投' },
+                        { field: 'orb', name: '進籃' }, { field: 'drb', name: '防籃' },
+                        { field: 'ast', name: '助攻' }, { field: 'stl', name: '抄截' },
+                        { field: 'blk', name: '阻攻' }, { field: 'tov', name: '失誤' },
+                        { field: 'pf', name: '犯規' }
+                    ],
+                    newP: { name: '', number: '', team: 'A' }
+                }
+            },
+            methods: {
+                statValue(player, field) {
+                    if (field === 'twopm') return Math.max(0, player.fgm - player.tpm);
+                    if (field === 'twopa') return Math.max(0, player.fga - player.tpa);
+                    return player[field];
+                },
+                async fetchPlayers() {
+                    const res = await fetch('/api/players');
+                    if (!res.ok) throw new Error('無法讀取球員名單');
+                    this.players = await res.json();
+                    if (!this.players.some(p => p.id === this.selectedPlayer)) {
+                        this.selectedPlayer = this.players[0]?.id ?? null;
+                    }
+                    if (!this.players.length) this.settingUp = true;
+                    this.loaded = true;
+                },
+                async mutate(path, method, data) {
+                    if (this.busy) return false;
+                    this.busy = true;
+                    this.error = '';
+                    try {
+                        const res = await fetch(path, {
+                            method,
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(data)
+                        });
+                        if (!res.ok) {
+                            const result = await res.json();
+                            throw new Error(result.error || '無法儲存變更');
+                        }
+                        await this.fetchPlayers();
+                        return true;
+                    } catch (error) {
+                        this.error = error.message;
+                        return false;
+                    } finally {
+                        this.busy = false;
+                    }
+                },
+                async addPlayer() {
+                    if (!this.newP.name || !this.newP.number) return;
+                    if (await this.mutate('/api/players', 'POST', this.newP)) {
+                        this.newP.name = '';
+                        this.newP.number = '';
+                        this.$nextTick(() => document.getElementById('number')?.focus());
+                    }
+                },
+                updateStat(id, field, delta) {
+                    return this.mutate('/api/update', 'POST', { id, field, delta });
+                },
+                async deletePlayer(id) {
+                    if (this.busy || !confirm('確定要刪除這位球員嗎？相關數據也會從隊伍總得分中移除。')) return;
+                    await this.mutate('/api/players/' + id, 'DELETE');
+                }
+            },
+            async mounted() {
+                try {
+                    await this.fetchPlayers();
+                } catch (error) {
+                    this.error = error.message;
+                }
+            }
+        }).mount('#app');
+        }
+    </script>
+    {% endraw %}
+</body>
+</html>
